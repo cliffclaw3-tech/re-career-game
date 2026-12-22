@@ -2,7 +2,7 @@
 import { buf } from './people.js';
 let C, out, vo, an, data; const bank = {}, packs = {};
 export const audio = {
-  start() { if (C) return C.resume(); C = new (window.AudioContext || window.webkitAudioContext)(); out = C.createGain(); out.gain.value = .9; const cp = C.createDynamicsCompressor(); cp.threshold.value = -12; out.connect(cp).connect(C.destination); vo = C.createGain(); vo.gain.value = 1.25; an = C.createAnalyser(); an.fftSize = 512; data = new Float32Array(512); vo.connect(an); vo.connect(out); amb(); },
+  start(muted) { if (C) return C.resume(); C = new (window.AudioContext || window.webkitAudioContext)(); out = C.createGain(); out.gain.value = muted ? 0 : .9; const cp = C.createDynamicsCompressor(); cp.threshold.value = -12; out.connect(cp).connect(C.destination); vo = C.createGain(); vo.gain.value = 1.25; an = C.createAnalyser(); an.fftSize = 512; data = new Float32Array(512); vo.connect(an); vo.connect(out); amb(); },
   get ok() { return !!C; },
   mute(m) { if (out) out.gain.value = m ? 0 : .9; },
   pack(t) { return packs[t] ??= fetch(`vo/${t}.json`).then((r) => r.ok ? r.json() : Promise.reject(r.status)).catch((e) => { delete packs[t]; throw e; }); },
