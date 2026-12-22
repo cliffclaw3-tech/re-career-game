@@ -17,10 +17,10 @@ export const CAST = {
   greg:  { name: 'Greg', role: 'Walking to lunch', model: 'Male_Adult_13', g: 'm', voice: 'am_adam', live: 'rounded' },
 };
 export const PLAYERS = [
-  { model: 'Business_Male_02', g: 'm', name: 'Navy suit' },
-  { model: 'Business_Female_01', g: 'f', name: 'Tailored blazer' },
-  { model: 'Business_Male_05', g: 'm', name: 'Plaid suit' },
-  { model: 'Business_Female_04', g: 'f', name: 'Pinstripe' },
+  { model: 'Business_Male_02', g: 'm', name: 'Evan' },
+  { model: 'Business_Female_01', g: 'f', name: 'Simone' },
+  { model: 'Business_Male_05', g: 'm', name: 'Andre' },
+  { model: 'Business_Female_04', g: 'f', name: 'Claire' },
   // likenesses of real people, used with their OK: playable only, never cast as strangers or rivals, never shown bleeding
   { model: 'Custom_01', g: 'm', name: 'Tucker', real: 1 },
   { model: 'Custom_02', g: 'm', name: 'Gideon', real: 1 },
@@ -260,3 +260,9 @@ greg1: { who: 'greg', title: 'On the way to lunch', street: 1, scene: 'Main Stre
   rate: { a: 'C', why: "He's already represented. Not a lead, but a good person to know." },
   end: { win: [3, "Come by the store sometime.", 'happy'], mid: [1, "Well, I'm starving. See you.", 'neutral'], lose: ["Yeah, I'm going to go eat.", 'frown'] } },
 };
+export const CLOSET = { // [body, name]
+  m: [['Business_Male_02', 'Navy suit'], ['Business_Male_05', 'Plaid suit'], ['Business_Male_01', 'Black suit, red tie'], ['Male_Adult_03', 'Tweed blazer'], ['Male_Adult_08', 'Blue shirt, slacks'], ['Custom_01', 'Blue shirt, khakis'], ['Custom_02', 'Denim-blue shirt, khakis'], ['Male_Adult_12', 'Denim jacket'], ['Male_Adult_13', 'Argyle zip-up'], ['Male_Adult_05', 'Field vest']],
+  f: [['Business_Female_01', 'Tailored blazer'], ['Business_Female_04', 'Pinstripe suit'], ['Business_Female_02', 'Burgundy blazer'], ['Business_Female_03', 'Skirt suit'], ['Female_Adult_14', 'Wrap cardigan, jeans']],
+};
+// necklines that only suit the person they were cut for
+export const closet = (p) => CLOSET[p.g].filter(([b]) => b !== 'Business_Female_04' || p.model === b);

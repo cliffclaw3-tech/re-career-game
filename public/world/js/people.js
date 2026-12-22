@@ -7,6 +7,7 @@ const TL = new THREE.TextureLoader();
 export const buf = (s) => { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a.buffer; };
 export const tex = (u, srgb, rep) => { const t = TL.load(u); t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
 const nm = (s) => s.replace(/[ .]/g, '_');
+const jcache = {}; const jbody = (n) => jcache[n] ??= jget(`av/${n}.json`).then((j) => { unpack('av/', j.tex); delete j.tex; return j; });
 const jget = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); };
 
 const clipSets = {};
@@ -41,24 +42,28 @@ const skinPatch = (m, skin) => {
       #ifdef USE_ROUGHNESSMAP
         roughnessFactor = clamp(roughness - texture2D(roughnessMap, vRoughnessMapUv).g * ${skin ? '.55' : '.75'}, .28, 1.);
       #endif`);
+    if (m.userData.skin) { s.uniforms.skinK = m.userData.skin; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 skinK;').replace('#include <map_fragment>', '#include <map_fragment>\n#ifdef USE_ROUGHNESSMAP\n diffuseColor.rgb*=mix(vec3(1.),skinK,smoothstep(.25,.7,texture2D(roughnessMap,vRoughnessMapUv).b));\n#endif'); }
     if (skin) s.fragmentShader = s.fragmentShader.replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
       'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
       // light bleeds past the shadow line, red furthest: cheap subsurface scattering
       'vec3 wrp = vec3(.34, .13, .07); vec3 sss = clamp((dot(geometryNormal, directLight.direction) + wrp) / (1. + wrp), 0., 1.); reflectedLight.directDiffuse += sss * directLight.color * BRDF_Lambert( material.diffuseColor );'));
   };
-  m.customProgramCacheKey = () => 'ppl' + skin;
+  m.customProgramCacheKey = () => 'ppl' + skin + !!m.userData.skin;
   return m;
 };
 
 const v = new THREE.Vector3(), v2 = new THREE.Vector3(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), qi = new THREE.Quaternion(), ax = new THREE.Vector3(), M = new THREE.Matrix4();
 
+const PG = new THREE.SphereGeometry(1, 20, 14), PLUG = { Male_Adult_08: 0xd4d0c8, Custom_01: 0xd4d0c8, Male_Adult_12: 0xdedbd4, Male_Adult_13: 0x5d3f38, Male_Adult_05: 0x4d5a36, Female_Adult_14: 0x241c1c };
+const clampK = (v) => Math.max(.2, Math.min(4, v));
+
 export class Person {
   static async make(model, g) {
-    const [j, clips] = await Promise.all([jget(`av/${model}.json`), loadClips(g)]); unpack('av/', j.tex); delete j.tex;
+    const [j, clips] = await Promise.all([jbody(model), loadClips(g)]);
     return new Person(model, g, j, clips);
   }
   constructor(model, g, j, clips) {
-    this.g = g; this.squint = /^Custom/.test(model) ? .2 : 0; this.clips = clips; this.root = new THREE.Group(); const B = buf(j.b64);
+    this.model = this.outfit = model; this.skinH = j.skinH; this.g = g; this.squint = /^Custom/.test(model) ? .2 : 0; this.clips = clips; this.root = new THREE.Group(); const B = buf(j.b64);
     this.bones = j.bones.map((b) => { const o = new THREE.Bone(); o.name = nm(b.n); o.position.fromArray(b.t); o.quaternion.fromArray(b.q); return o; });
     j.bones.forEach((b, i) => (b.p >= 0 ? this.bones[b.p] : this.root).add(this.bones[i]));
     this.b = Object.fromEntries(this.bones.map((o) => [o.name, o]));
@@ -93,7 +98,7 @@ export class Person {
       }
       const m = new THREE.SkinnedMesh(G, mat); m.castShadow = !/glasses/.test(p.name); m.receiveShadow = true; m.frustumCulled = false;
       if (/opacity/.test(p.name)) m.renderOrder = 2; if (/glasses/.test(p.name)) m.renderOrder = 3;
-      m.bind(this.skel, new THREE.Matrix4()); this.root.add(m); this.meshes.push(m); if (p.M >= 0) this.faces.push(m);
+      m.bind(this.skel, new THREE.Matrix4()); if (p.name === 'body') m.userData.body = 1; this.root.add(m); this.meshes.push(m); if (p.M >= 0) this.faces.push(m);
     }
     this.root.updateMatrixWorld(true);
     // rest-pose forward axis of head and eyes, in each bone's own space
@@ -103,6 +108,15 @@ export class Person {
     this.faceBones = this.bones.map((b, i) => i).filter((i) => /Eye$|Jaw/.test(this.bones[i].name));
     this.mix = new THREE.AnimationMixer(this.root); this.acts = {}; this.emo = 'neutral'; this.emoK = 1; this.blinkT = 1 + Math.random() * 3; this.bl = 0; this.gaze = null; this.gw = 0; this.sac = new THREE.Vector3(); this.sacT = 0; this.track = null; this.lod = 0;
     this.h = this.b.Bip01.position.y; this.play('idle_neutral_01', 0);
+  }
+  // outfits: bodies are interchangeable because everyone of a sex shares one skeleton; hands take the wearer's skin tone
+  async wear(model) {
+    const own = model === this.model, j = await jbody(model), p = j.parts.find((x) => x.name === 'body'), B = buf(j.b64), old = this.meshes.find((m) => m.userData.body); if (this.want && this.want !== model) return; const names = j.joints.map((i) => nm(j.bones[i].n)), map = names.map((n) => this.skel.bones.findIndex((b) => b.name === n));
+    const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.BufferAttribute(new Float32Array(B, p.P, p.v * 3), 3)); G.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(new Int8Array(B, p.N, p.v * 3), (x) => x / 127), 3)); G.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(B, p.U, p.v * 2), 2)); const sw = Float32Array.from(new Uint8Array(B, p.W, p.v * 4)); for (let i = 0; i < sw.length; i += 4) { const k = sw[i] + sw[i + 1] + sw[i + 2] + sw[i + 3]; for (let e = 0; e < 4; e++) sw[i + e] /= k; } G.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4)); G.setAttribute('skinIndex', new THREE.BufferAttribute(Uint8Array.from(new Uint8Array(B, p.J, p.v * 4), (x) => map[x]), 4)); G.setIndex(new THREE.BufferAttribute(new Uint16Array(B, p.I, p.i), 1));
+    const T = (n, s) => tex(`av/${model}_body_${n}.webp`, s), m0 = new THREE.MeshStandardMaterial({ map: T('color', 1), normalMap: T('normal'), roughnessMap: T('specular'), roughness: .95 }); m0.normalScale.set(1, -1); if (!own && this.skinH && j.skinB) m0.userData.skin = { value: new THREE.Vector3(...this.skinH.map((v, i) => clampK(v / j.skinB[i]))) }; skinPatch(m0, false);
+    const m = new THREE.SkinnedMesh(G, m0); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.userData.body = 1; m.bind(this.skel, new THREE.Matrix4()); await new Promise((r) => { let n = 0; const c = () => m0.map.image?.width || n++ > 60 ? r() : setTimeout(c, 50); c(); }); this.root.add(m); old.removeFromParent(); old.geometry.dispose(); this.meshes[this.meshes.indexOf(old)] = m; this.outfit = model;
+    // an undershirt behind open collars, so no head and shirt pairing shows daylight at the throat
+    if (this.plug) { this.plug.removeFromParent(); this.plug = null; } const c = PLUG[model]; if (c && !own) { const q = new THREE.Mesh(PG, new THREE.MeshStandardMaterial({ color: c, roughness: .95 })); q.receiveShadow = true; const k = this.skel.bones.findIndex((b) => b.name === 'Bip01_Spine2'); q.matrixAutoUpdate = false; q.matrix.copy(this.skel.boneInverses[k]).multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, this.g === 'm' ? .028 : .022, this.g === 'm' ? 1.462 : 1.395), new THREE.Quaternion(), new THREE.Vector3(...(this.g === 'm' ? [.074, .062, .05] : [.066, .056, .055])))); this.skel.bones[k].add(q); this.plug = q; }
   }
   act(n) { return this.acts[n] ??= this.mix.clipAction(this.clips[n]); }
   play(n, fade = .35, rate = 1) {
