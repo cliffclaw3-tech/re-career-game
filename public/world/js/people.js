@@ -55,15 +55,31 @@ const skinPatch = (m, skin) => {
 const v = new THREE.Vector3(), v2 = new THREE.Vector3(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), qi = new THREE.Quaternion(), ax = new THREE.Vector3(), M = new THREE.Matrix4();
 
 const PG = new THREE.SphereGeometry(1, 20, 14), PLUG = { Male_Adult_08: 0xd4d0c8, Custom_01: 0xd4d0c8, Male_Adult_12: 0xdedbd4, Male_Adult_13: 0x5d3f38, Male_Adult_05: 0x4d5a36, Female_Adult_14: 0x241c1c };
+// a fuller build, worked out in the bind pose so it applies to every outfit alike; k = 0 leaves the body as it was made
+const lerpT = (T, z) => { for (let i = 1; i < T.length; i++) if (z >= T[i][0]) { const a = T[i - 1], b = T[i], u = Math.min(1, Math.max(0, (z - b[0]) / (a[0] - b[0]))), s = u * u * (3 - 2 * u); return b[1] + (a[1] - b[1]) * s; } return T[T.length - 1][1]; };
+const FT = [[1.47, 0], [1.40, .3], [1.30, .72], [1.18, .95], [1.04, 1.1], [.93, 1.05], [.8, .95]], FL = [[.95, 1], [.75, 1], [.5, .72], [.3, .5], [.1, .1], [0, 0]];
+function shape(P, J, W, names, k) {
+  if (!k) return P; const arm = names.map((n) => /Arm|Forearm|Hand|Finger/i.test(n) ? 1 : 0), O = P.slice(), S = [.172, .061, 1.38], E = [.359, .063, 1.21], H = [.524, -.031, 1.063];
+  for (let i = 0, v = 0; i < O.length; i += 3, v += 4) {
+    const x = P[i], y = P[i + 1], z = P[i + 2], s = x < 0 ? -1 : 1; let a = 0, t = 0; for (let e = 0; e < 4; e++) { a += W[v + e] * arm[J[v + e]]; t += W[v + e]; } a /= t || 1;
+    const f = lerpT(FT, z); let X = x * (1 + k * .4 * f), Y = .02 + (y - .02) * (1 + k * (y < .02 ? .52 : .4) * f), Z = z;
+    if (z < .95) { const g = lerpT(FL, z), cx = s * (.095 - .02 * (1 - g)), lx = cx * (1 + k * .3 * g) + (x - cx) * (1 + k * .42 * g), ly = .015 + (y - .015) * (1 + k * .4 * g), u = Math.min(1, (.95 - z) / .17), m = u * u * (3 - 2 * u); X += (lx - X) * m; Y += (ly - Y) * m; }
+    if (a > .001) { let best = 9, C = null, tt = 0; [[S, E, 0], [E, H, 1]].forEach(([A, B, q]) => { const d = [s * (B[0] - A[0]), B[1] - A[1], B[2] - A[2]], u = Math.max(0, Math.min(1, ((x - s * A[0]) * d[0] + (y - A[1]) * d[1] + (z - A[2]) * d[2]) / (d[0] ** 2 + d[1] ** 2 + d[2] ** 2))), c = [s * A[0] + d[0] * u, A[1] + d[1] * u, A[2] + d[2] * u], D = Math.hypot(x - c[0], y - c[1], z - c[2]); if (D < best) best = D, C = c, tt = q + u; }); const g = 1 + k * .42 * Math.max(0, 1 - Math.max(0, tt - .9) / 1.0) ** .8; X += (C[0] + (x - C[0]) * g - X) * a; Y += (C[1] + (y - C[1]) * g - Y) * a; Z += (C[2] + (z - C[2]) * g - Z) * a; }
+    O[i] = X; O[i + 1] = Y; O[i + 2] = Z;
+  }
+  return O;
+}
 const clampK = (v) => Math.max(.2, Math.min(4, v));
 
+// tortoiseshell with a little gold for the nose ring, drawn rather than downloaded
+let FM; const framesMat = () => { if (FM) return FM; const c = document.createElement('canvas'); c.width = 8; c.height = 1; const g = c.getContext('2d'); g.fillStyle = '#34160f'; g.fillRect(0, 0, 4, 1); g.fillStyle = '#d9ae62'; g.fillRect(4, 0, 4, 1); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; return FM = new THREE.MeshStandardMaterial({ map: t, roughness: .25 }); };
 export class Person {
   static async make(model, g) {
     const [j, clips] = await Promise.all([jbody(model), loadClips(g)]);
     return new Person(model, g, j, clips);
   }
   constructor(model, g, j, clips) {
-    this.model = this.outfit = model; this.skinH = j.skinH; this.g = g; this.squint = /^Custom/.test(model) ? .2 : 0; this.clips = clips; this.root = new THREE.Group(); const B = buf(j.b64);
+    this.model = this.outfit = model; this.build = Person.build?.[model] ?? j.build ?? 0; this.skinH = j.skinH; this.g = g; this.squint = /^Custom_0[12]/.test(model) ? .2 : model === 'Custom_03' ? .13 : 0; this.clips = clips; this.root = new THREE.Group(); const B = buf(j.b64);
     this.bones = j.bones.map((b) => { const o = new THREE.Bone(); o.name = nm(b.n); o.position.fromArray(b.t); o.quaternion.fromArray(b.q); return o; });
     j.bones.forEach((b, i) => (b.p >= 0 ? this.bones[b.p] : this.root).add(this.bones[i]));
     this.b = Object.fromEntries(this.bones.map((o) => [o.name, o]));
@@ -76,7 +92,7 @@ export class Person {
     const T = (n, s) => tex(`av/${model}_${n}.webp`, s);
     for (const p of j.parts) {
       const G = new THREE.BufferGeometry(), F = (o, n) => new Float32Array(B, o, n);
-      G.setAttribute('position', new THREE.BufferAttribute(F(p.P, p.v * 3), 3));
+      G.setAttribute('position', new THREE.BufferAttribute(/body|hair|head|opacity|plug/.test(p.name) ? shape(F(p.P, p.v * 3), new Uint8Array(B, p.J, p.v * 4), new Uint8Array(B, p.W, p.v * 4), j.joints.map((i) => j.bones[i].n), this.build) : F(p.P, p.v * 3), 3));
       G.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(new Int8Array(B, p.N, p.v * 3), (x) => x / 127), 3));
       G.setAttribute('uv', new THREE.BufferAttribute(F(p.U, p.v * 2), 2));
       const sw = Float32Array.from(new Uint8Array(B, p.W, p.v * 4)); for (let i = 0; i < sw.length; i += 4) { const k = sw[i] + sw[i + 1] + sw[i + 2] + sw[i + 3]; for (let e = 0; e < 4; e++) sw[i + e] /= k; } // must sum to exactly 1
@@ -89,7 +105,10 @@ export class Person {
         G.morphAttributes.position = j.morphs.map((_, i) => new THREE.BufferAttribute(Float32Array.from(A.subarray(i * p.v * 3, (i + 1) * p.v * 3), (x) => x * k), 3));
       }
       let mat;
-      if (/opacity/.test(p.name)) mat = new THREE.MeshStandardMaterial({ map: T('opacity_color', 1), roughness: .62, transparent: true, alphaTest: .08, side: THREE.DoubleSide, depthWrite: true });
+      if (p.name === 'hair') mat = new THREE.MeshStandardMaterial({ map: T('hair_color', 1), roughness: .55, alphaTest: .42, side: THREE.DoubleSide });
+      else if (p.name === 'plug') mat = new THREE.MeshStandardMaterial({ color: 0xcfcabd, roughness: .95, side: THREE.DoubleSide });
+      else if (p.name === 'frames') mat = framesMat();
+      else if (/opacity/.test(p.name)) mat = new THREE.MeshStandardMaterial({ map: T('opacity_color', 1), roughness: .62, transparent: true, alphaTest: .08, side: THREE.DoubleSide, depthWrite: true });
       else if (/glasses/.test(p.name)) mat = new THREE.MeshStandardMaterial({ map: T('glasses_opacity_color', 1), roughness: .12, metalness: .1, transparent: true, side: THREE.DoubleSide });
       else {
         const n = /head/.test(p.name) ? 'head' : /helmet/.test(p.name) ? 'helmet' : 'body';
@@ -98,7 +117,7 @@ export class Person {
       }
       const m = new THREE.SkinnedMesh(G, mat); m.castShadow = !/glasses/.test(p.name); m.receiveShadow = true; m.frustumCulled = false;
       if (/opacity/.test(p.name)) m.renderOrder = 2; if (/glasses/.test(p.name)) m.renderOrder = 3;
-      m.bind(this.skel, new THREE.Matrix4()); if (p.name === 'body') m.userData.body = 1; this.root.add(m); this.meshes.push(m); if (p.M >= 0) this.faces.push(m);
+      m.bind(this.skel, new THREE.Matrix4()); if (p.name === 'body') m.userData.body = 1; if (p.name === 'plug') this.own = m; this.root.add(m); this.meshes.push(m); if (p.M >= 0) this.faces.push(m);
     }
     this.root.updateMatrixWorld(true);
     // rest-pose forward axis of head and eyes, in each bone's own space
@@ -106,15 +125,16 @@ export class Person {
     this.fw = { Head: loc(this.b.Bip01_Head), REye: loc(this.b.Bip01_REye), LEye: loc(this.b.Bip01_LEye) };
     this.rest = this.bones.map((b) => b.quaternion.clone());
     this.faceBones = this.bones.map((b, i) => i).filter((i) => /Eye$|Jaw/.test(this.bones[i].name));
+    if (this.build) for (const n of ['Bip01_L_UpperArm', 'Bip01_R_UpperArm']) { const b = this.b[n]; b.position.multiplyScalar(1 + .24 * this.build); }
     this.mix = new THREE.AnimationMixer(this.root); this.acts = {}; this.emo = 'neutral'; this.emoK = 1; this.blinkT = 1 + Math.random() * 3; this.bl = 0; this.gaze = null; this.gw = 0; this.sac = new THREE.Vector3(); this.sacT = 0; this.track = null; this.lod = 0;
     this.h = this.b.Bip01.position.y; this.play('idle_neutral_01', 0);
   }
   // outfits: bodies are interchangeable because everyone of a sex shares one skeleton; hands take the wearer's skin tone
   async wear(model) {
     const own = model === this.model, j = await jbody(model), p = j.parts.find((x) => x.name === 'body'), B = buf(j.b64), old = this.meshes.find((m) => m.userData.body); if (this.want && this.want !== model) return; const names = j.joints.map((i) => nm(j.bones[i].n)), map = names.map((n) => this.skel.bones.findIndex((b) => b.name === n));
-    const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.BufferAttribute(new Float32Array(B, p.P, p.v * 3), 3)); G.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(new Int8Array(B, p.N, p.v * 3), (x) => x / 127), 3)); G.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(B, p.U, p.v * 2), 2)); const sw = Float32Array.from(new Uint8Array(B, p.W, p.v * 4)); for (let i = 0; i < sw.length; i += 4) { const k = sw[i] + sw[i + 1] + sw[i + 2] + sw[i + 3]; for (let e = 0; e < 4; e++) sw[i + e] /= k; } G.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4)); G.setAttribute('skinIndex', new THREE.BufferAttribute(Uint8Array.from(new Uint8Array(B, p.J, p.v * 4), (x) => map[x]), 4)); G.setIndex(new THREE.BufferAttribute(new Uint16Array(B, p.I, p.i), 1));
+    const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.BufferAttribute(shape(new Float32Array(B, p.P, p.v * 3), new Uint8Array(B, p.J, p.v * 4), new Uint8Array(B, p.W, p.v * 4), names, this.build), 3)); G.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(new Int8Array(B, p.N, p.v * 3), (x) => x / 127), 3)); G.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(B, p.U, p.v * 2), 2)); const sw = Float32Array.from(new Uint8Array(B, p.W, p.v * 4)); for (let i = 0; i < sw.length; i += 4) { const k = sw[i] + sw[i + 1] + sw[i + 2] + sw[i + 3]; for (let e = 0; e < 4; e++) sw[i + e] /= k; } G.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4)); G.setAttribute('skinIndex', new THREE.BufferAttribute(Uint8Array.from(new Uint8Array(B, p.J, p.v * 4), (x) => map[x]), 4)); G.setIndex(new THREE.BufferAttribute(new Uint16Array(B, p.I, p.i), 1));
     const T = (n, s) => tex(`av/${model}_body_${n}.webp`, s), m0 = new THREE.MeshStandardMaterial({ map: T('color', 1), normalMap: T('normal'), roughnessMap: T('specular'), roughness: .95 }); m0.normalScale.set(1, -1); if (!own && this.skinH && j.skinB) m0.userData.skin = { value: new THREE.Vector3(...this.skinH.map((v, i) => clampK(v / j.skinB[i]))) }; skinPatch(m0, false);
-    const m = new THREE.SkinnedMesh(G, m0); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.userData.body = 1; m.bind(this.skel, new THREE.Matrix4()); await new Promise((r) => { let n = 0; const c = () => m0.map.image?.width || n++ > 60 ? r() : setTimeout(c, 50); c(); }); this.root.add(m); old.removeFromParent(); old.geometry.dispose(); this.meshes[this.meshes.indexOf(old)] = m; this.outfit = model;
+    const m = new THREE.SkinnedMesh(G, m0); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.userData.body = 1; m.bind(this.skel, new THREE.Matrix4()); await new Promise((r) => { let n = 0; const c = () => m0.map.image?.width || n++ > 60 ? r() : setTimeout(c, 50); c(); }); this.root.add(m); old.removeFromParent(); old.geometry.dispose(); this.meshes[this.meshes.indexOf(old)] = m; this.outfit = model; if (this.own) this.own.visible = own;
     // an undershirt behind open collars, so no head and shirt pairing shows daylight at the throat
     if (this.plug) { this.plug.removeFromParent(); this.plug = null; } const c = PLUG[model]; if (c && !own) { const q = new THREE.Mesh(PG, new THREE.MeshStandardMaterial({ color: c, roughness: .95 })); q.receiveShadow = true; const k = this.skel.bones.findIndex((b) => b.name === 'Bip01_Spine2'); q.matrixAutoUpdate = false; q.matrix.copy(this.skel.boneInverses[k]).multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, this.g === 'm' ? .028 : .022, this.g === 'm' ? 1.462 : 1.395), new THREE.Quaternion(), new THREE.Vector3(...(this.g === 'm' ? [.074, .062, .05] : [.066, .056, .055])))); this.skel.bones[k].add(q); this.plug = q; }
   }
@@ -137,11 +157,13 @@ export class Person {
     ax.copy(fwd).applyQuaternion(q); q2.setFromUnitVectors(ax, v); const a = 2 * Math.acos(Math.min(1, Math.abs(q2.w))); const k = Math.min(1, max / Math.max(a, 1e-4)) * w;
     q2.slerp(qi.identity(), 1 - k); q.premultiply(q2); bone.parent.getWorldQuaternion(q2); bone.quaternion.copy(q2.invert().multiply(q)); bone.updateWorldMatrix(false, false);
   }
+  // a fuller build carries the arms and legs a little wider
+  spread() { this.root.updateWorldMatrix(true, true); ax.set(0, 0, 1).applyQuaternion(this.root.getWorldQuaternion(q)); for (const [n, s] of [['L_UpperArm', .13], ['R_UpperArm', -.13], ['L_Thigh', .03], ['R_Thigh', -.03]]) { const b = this.b['Bip01_' + n]; q2.setFromAxisAngle(ax, s * this.build); b.getWorldQuaternion(q); q.premultiply(q2); b.parent.getWorldQuaternion(q2); b.quaternion.copy(q2.invert().multiply(q)); } }
   // t: seconds into the voice clip, or null when silent; level 0..1 loudness
   update(dt, t = null, level = 1) {
     if (this.once > 0) { this.once -= dt; if (this.once <= 0) this.play(this.back, .4); }
     for (const i of this.faceBones) this.bones[i].quaternion.copy(this.rest[i]);
-    this.mix.update(dt); if (this.lod > 1) return;
+    this.mix.update(dt); if (this.build) this.spread(); if (this.lod > 1) return;
     this.root.updateWorldMatrix(true, true);
     const W = {}; const E = EMO[this.emo]; for (const k in E) W[k] = E[k] * this.emoK;
     if ((this.blinkT -= dt) < 0) { this.blinkT = 1.8 + Math.random() * 4; this.bl = .001; if (Math.random() < .15) this.blinkT = .3; }
